@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.example</groupId>
+        <artifactId>java-demo-spring-cloud-openfeign</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>feign-api</artifactId>
+    <name>feign-api</name>
+    <description>对外暴露的 Feign 声明式接口契约（服务间共享的 API 模块）</description>
+
+    <dependencies>
+        <!--
+          ★ 关键设计：API 模块只依赖 openfeign-core（提供 @FeignClient 注解与相关类型），
+          不依赖 spring-boot-starter-web，也不依赖任何注册中心/负载均衡实现。
+          这样 API 模块保持"轻量"，可以被任何客户端引用。
+        -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-openfeign-core</artifactId>
+            <!--
+              ★★ 必须标记 optional！这是 API 模块设计的核心要点。
+
+              不加 optional 时，openfeign-core 会被传递给所有依赖 feign-api 的模块，
+              包括「被调用方」feign-server。而 feign-server 并不需要 Feign 运行时，
+              反而因为 classpath 上出现了 FeignAutoConfiguration 却缺少
+              spring-cloud-context（NamedContextFactory）而启动失败：
+
+                NoClassDefFoundError:
+                  org/springframework/cloud/context/named/NamedContextFactory
+
+              标记 optional 后：
+              - 本模块编译期依然能用 @FeignClient 注解；
+              - 依赖方（feign-client）需要自己显式引入 starter-openfeign；
+              - 被调用方（feign-server）classpath 保持干净。
+            -->
+            <optional>true</optional>
+        </dependency>
+
+        <!-- Jackson 用于 DTO 序列化（feign 会通过 HttpMessageConverter 处理） -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+
+        <!--
+          ★ 这是 OpenFeign 3.x 引入的"可选依赖"新特性：
+          声明式客户端可以使用 jakarta.validation 注解做参数校验，
+          需要显式引入 validation-api。
+        -->
+        <dependency>
+            <groupId>jakarta.validation</groupId>
+            <artifactId>jakarta.validation-api</artifactId>
+            <optional>true</optional>
+        </dependency>
+    </dependencies>
+</project>

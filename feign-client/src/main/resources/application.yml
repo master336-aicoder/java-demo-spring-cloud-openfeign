@@ -1,0 +1,131 @@
+server:
+  # 调用方端口（18083 避开前两个工程的 18080/18081）
+  port: 18083
+
+spring:
+  application:
+    name: feign-client
+
+  cloud:
+    # ---------------- OpenFeign 配置 ----------------
+    openfeign:
+      # 全局开关（OpenFeign 客户端总开关）
+      enabled: true
+
+      # ★★ 熔断器开关 —— 【默认 false】，必须显式开启！
+      #
+      # 这个开关控制两件事：
+      #   1. FeignClientsConfiguration.CircuitBreakerPresentFeignBuilderConfiguration
+      #      是否创建带熔断能力的 Feign.Builder
+      #   2. FeignAutoConfiguration.CircuitBreakerPresentFeignTargeterConfiguration
+      #      是否用 FeignCircuitBreakerTargeter 包装 target
+      #
+      # ★ 踩坑记录：不开启时，@FeignClient 的 fallback / fallbackFactory
+      #   【完全不生效】，异常会原样抛给调用方，且没有任何报错提示 ——
+      #   这是一个非常隐蔽的坑！
+      circuitbreaker:
+        enabled: true
+        # 熔断器名使用字母数字（去掉非法字符）
+        alphanumeric: false
+        # 分组熔断（同一组共享一个熔断器）
+        group:
+          enabled: false
+
+      # 契约（Contract）：
+      #   springmvc —— 基于 Spring MVC 注解（@GetMapping/@RequestParam 等），默认
+      #   default   —— 基于 Feign 原生注解（@RequestLine）
+      contract: springmvc
+
+      # ---------------- 客户端默认配置 ----------------
+      # spring.cloud.openfeign.client.config.<feign-client-name>.*
+      # "default" 表示所有客户端的默认配置
+      client:
+        config:
+          default:
+            # ★ 单位是毫秒，不是秒！这是 OpenFeign 最常见的配置错误。
+            #   connectTimeout: 建连超时
+            #   readTimeout:    读取响应超时（等待下游响应）
+            connectTimeout: 3000
+            readTimeout: 6000
+            loggerLevel: BASIC
+            # ★ 关闭自动解压，让响应体原样返回，便于观察
+            followRedirects: true
+
+      # ---------------- 压缩 ----------------
+      compression:
+        request:
+          enabled: true
+          min-request-size: 2048
+        response:
+          enabled: true
+
+# ---------------- 下游地址 ----------------
+# 生产环境通常用 name=feign-server 走服务发现 + 负载均衡；
+# 演示环境用 url= 直接指定地址，更容易观察行为。
+feign:
+  client:
+    server:
+      url: http://127.0.0.1:19001
+
+# ---------------- Actuator ----------------
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,env,beans,metrics
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    root: INFO
+    com.example.feign: DEBUG
+    # ★ Feign 日志走 SLF4J，必须把这个 logger 级别设为 DEBUG 才能看到
+    feign: DEBUG
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n"
+
+# ---------------- Resilience4j 熔断器参数 ----------------
+#
+# ★★ 极其重要的坑：Spring Cloud CircuitBreaker 有【两套】配置体系：
+#
+#   1. spring.cloud.circuitbreaker.resilience4j.*  —— Spring Cloud 自己的抽象层
+#      它会把配置转译给 Resilience4j，但【键名与 Resilience4j 原生不一致】，
+#      很多参数在这里写是【不生效】的。
+#
+#   2. resilience4j.circuitbreaker.*  —— Resilience4j 原生配置（由
+#      resilience4j-spring-boot3 的自动配置读取），这才是真正生效的那一套。
+#
+# 实测证据：把 slidingWindowSize 写在 spring.cloud.circuitbreaker.resilience4j.configs.default
+# 下，运行时读到的仍是 Resilience4j 的默认值 100；
+# 改到 resilience4j.circuitbreaker.configs.default 后才真正生效。
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        # 滑动窗口大小（统计最近多少次调用）
+        slidingWindowSize: 5
+        # 最小调用次数：滑动窗口内至少要有这么多次调用才计算失败率
+        # ★ 这是"熔断一直不触发"的常见原因 —— 设太大就永远达不到
+        minimumNumberOfCalls: 3
+        # 失败率阈值（百分比）：超过则打开熔断器
+        failureRateThreshold: 50
+        # 熔断打开后等待多久转为半开（毫秒）
+        waitDurationInOpenState: 10000
+        # 滑动窗口类型：COUNT_BASED 按次数 / TIME_BASED 按时间
+        slidingWindowType: COUNT_BASED
+        # 允许的失败异常：这些异常【计入】失败
+        recordExceptions:
+          - java.io.IOException
+          - java.util.concurrent.TimeoutException
+          - feign.FeignException
+          - com.example.feign.client.decoder.DemoErrorDecoder$ResourceNotFoundException
+        # 忽略的异常：这些异常【不计入】失败
+        ignoreExceptions:
+          - com.example.feign.client.decoder.DemoErrorDecoder$ResourceNotFoundException
+    instances:
+      # 实例名可显式指定；不指定时 OpenFeign 用 "{接口简单名}{方法名}"，
+      # 例如 UserFeignClienttriggerFallback
+      feign-server:
+        baseConfig: default

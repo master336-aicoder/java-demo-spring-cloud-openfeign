@@ -1,0 +1,131 @@
+=== 启动下游服务（19001）===
+server pid=115066
+=== 启动调用方（18083）===
+client pid=115067
+
+############ 1. 基本调用：按 ID 查询 ############
+{"id":1001,"username":"zhangsan","nickname":"张三","email":"zhangsan@example.com","department":"tech","createTime":"2024-01-15T10:30:00"}
+
+############ 2. @RequestParam 绑定 ############
+{"id":1001,"username":"zhangsan","nickname":"张三","email":"zhangsan@example.com","department":"tech","createTime":"2024-01-15T10:30:00"}
+
+############ 3. 集合类型反序列化 ############
+[{"id":1001,"username":"zhangsan","nickname":"张三","email":"zhangsan@example.com","department":"tech","createTime":"2024-01-15T10:30:00"},{"id":1002,"username":"lisi","nickname":"李四","email":"lisi@example.com","department":"tech","createTime":"2024-02-20T14:00:00"}]
+
+############ 4. @RequestBody 序列化（POST）############
+{"id":2003,"username":"newuser","nickname":"新人","email":"new@example.com","department":"ops","createTime":"2026-12-08T11:27:16.322519376"}
+
+############ 5. @RequestHeader 绑定 ############
+{"id":1002,"username":"lisi","nickname":"李四","email":"lisi@example.com","department":"tech","createTime":"2024-02-20T14:00:00"}
+
+############ 6. 通用 Map 返回值 ############
+{"total":4,"tech":2,"product":1,"serverPort":"19001"}
+
+############ 7. 错误解码：500 ############
+{"thrown":true,"exceptionType":"feign.FeignException$InternalServerError","message":"[500] during [GET] to [http://127.0.0.1:19001/api/fault/server-error] [FaultClient#serverError()]: []","wrappedBy":"FeignCallFailedException"}
+
+############ 8. 错误解码：404 ############
+{"thrown":true,"exceptionType":"com.example.feign.client.decoder.DemoErrorDecoder$ResourceNotFoundException","message":"资源不存在: http://127.0.0.1:19001/api/fault/not-found, body={\"error\":\"Not Found\",\"counter\":2}","wrappedBy":"FeignCallFailedException"}
+
+############ 9. 超时触发（readTimeout=5s，服务端 sleep 8s）############
+{"thrown":true,"exceptionType":"java.util.concurrent.TimeoutException","message":"TimeLimiter 'FaultClientslowlong' recorded a timeout exception.","elapsedMs":1003}
+
+############ 10. 无 fallback 的客户端：异常原样抛出 ############
+  第 1 次: thrown=True, exception=com.example.feign.client.fallback.FaultClientFallbackFactory$FeignCallFailedException
+  第 2 次: thrown=True, exception=com.example.feign.client.fallback.FaultClientFallbackFactory$FeignCallFailedException
+  第 3 次: thrown=True, exception=com.example.feign.client.fallback.FaultClientFallbackFactory$FeignCallFailedException
+
+############ 10b. 有 fallbackFactory 的客户端：降级 + 熔断器状态变化 ############
+--- 第 1 次 ---
+  降级结果: thrown=False, isDegraded=True, data={'reason': '下游调用失败，已降级', 'degraded': True, 'fallback': True}
+  熔断器: state=CLOSED, failureRate=-1.0, failed=1, notPermitted=0
+--- 第 2 次 ---
+  降级结果: thrown=False, isDegraded=True, data={'reason': '下游调用失败，已降级', 'degraded': True, 'fallback': True}
+  熔断器: state=CLOSED, failureRate=-1.0, failed=2, notPermitted=0
+--- 第 3 次 ---
+  降级结果: thrown=False, isDegraded=True, data={'reason': '下游调用失败，已降级', 'degraded': True, 'fallback': True}
+  熔断器: state=OPEN, failureRate=100.0, failed=3, notPermitted=0
+--- 第 4 次 ---
+  降级结果: thrown=False, isDegraded=True, data={'reason': '下游调用失败，已降级', 'degraded': True, 'fallback': True}
+  熔断器: state=OPEN, failureRate=100.0, failed=3, notPermitted=1
+--- 第 5 次 ---
+  降级结果: thrown=False, isDegraded=True, data={'reason': '下游调用失败，已降级', 'degraded': True, 'fallback': True}
+  熔断器: state=OPEN, failureRate=100.0, failed=3, notPermitted=2
+--- 第 6 次 ---
+  降级结果: thrown=False, isDegraded=True, data={'reason': '下游调用失败，已降级', 'degraded': True, 'fallback': True}
+  熔断器: state=OPEN, failureRate=100.0, failed=3, notPermitted=3
+
+############ 10b-2. 熔断器实例名与完整参数 ############
+{"ids":["UserFeignClientgetUserByUsernameString","UserFeignClientgetUserByIdLong","UserFeignClientcreateUserUserDTO","FaultClientslowlong","UserFeignClientgetUserWithTraceLongString","UserFeignClientgetStats","feign-server","FaultClientserverError","UserFeignClientlistByDepartmentString","FaultClientbusinessError","FaultClientnotFound","UserFeignClienttriggerFallback"]}
+{
+    "found": true,
+    "id": "UserFeignClienttriggerFallback",
+    "state": "OPEN",
+    "failureRate": 100.0,
+    "numberOfFailedCalls": 3,
+    "numberOfSuccessfulCalls": 0,
+    "numberOfNotPermittedCalls": 3,
+    "bufferedCalls": 3,
+    "slidingWindowSize": 5,
+    "minimumNumberOfCalls": 3,
+    "failureRateThreshold": 50.0
+}
+
+############ 10c. 下游实际被调用的次数（验证 Retryer 不重试）############
+{"counter":8}
+
+############ 11. 下游实际收到的请求头（服务端日志）############
+11:27:16.076 INFO  [http-nio-19001-exec-4] c.e.f.s.controller.UserController - [服务端] GET /api/users/1001  收到请求头 X-Trace-Id=1b064789549e485b98bb0901c1714df3, X-Request-Source=feign-client
+11:27:16.196 INFO  [http-nio-19001-exec-3] c.e.f.s.controller.UserController - [服务端] GET /api/users/by-name?username=zhangsan
+11:27:16.222 INFO  [http-nio-19001-exec-5] c.e.f.s.controller.UserController - [服务端] GET /api/users?department=tech
+11:27:16.322 INFO  [http-nio-19001-exec-6] c.e.f.s.controller.UserController - [服务端] POST /api/users  请求体=UserDTO{id=null, username='newuser', nickname='新人', email='new@example.com', department='ops'}
+11:27:16.341 INFO  [http-nio-19001-exec-7] c.e.f.s.controller.UserController - [服务端] GET /api/users/1002  收到请求头 X-Trace-Id=trace-from-controller, X-Request-Source=feign-client
+
+############ 12. Feign 客户端日志（Logger.Level.FULL）############
+11:27:16.052 DEBUG [pool-2-thread-1] feign.template.Template - Explicit slash decoding specified, decoding all slashes in uri
+11:27:16.054 INFO  [pool-2-thread-1] c.e.f.c.i.TraceRequestInterceptor - [拦截器] 已注入请求头: method=GET, url=/api/users/1001, X-Trace-Id=1b064789549e485b98bb0901c1714df3
+11:27:16.055 DEBUG [pool-2-thread-1] c.e.feign.client.UserFeignClient - [UserFeignClient#getUserById] ---> GET http://127.0.0.1:19001/api/users/1001 HTTP/1.1
+11:27:16.100 DEBUG [pool-2-thread-1] c.e.feign.client.UserFeignClient - [UserFeignClient#getUserById] <--- HTTP/1.1 200 (44ms)
+11:27:16.190 DEBUG [pool-2-thread-1] feign.template.Template - Explicit slash decoding specified, decoding all slashes in uri
+11:27:16.192 INFO  [pool-2-thread-1] c.e.f.c.i.TraceRequestInterceptor - [拦截器] 已注入请求头: method=GET, url=/api/users/by-name?username=zhangsan, X-Trace-Id=a3e58987a38e4ce68d95fb0374645d98
+11:27:16.193 DEBUG [pool-2-thread-1] c.e.feign.client.UserFeignClient - [UserFeignClient#getUserByUsername] ---> GET http://127.0.0.1:19001/api/users/by-name?username=zhangsan HTTP/1.1
+11:27:16.199 DEBUG [pool-2-thread-1] c.e.feign.client.UserFeignClient - [UserFeignClient#getUserByUsername] <--- HTTP/1.1 200 (5ms)
+11:27:16.218 DEBUG [pool-2-thread-1] feign.template.Template - Explicit slash decoding specified, decoding all slashes in uri
+11:27:16.218 INFO  [pool-2-thread-1] c.e.f.c.i.TraceRequestInterceptor - [拦截器] 已注入请求头: method=GET, url=/api/users?department=tech, X-Trace-Id=182d6ce87c034ecbb95b25274c947af0
+11:27:16.219 DEBUG [pool-2-thread-1] c.e.feign.client.UserFeignClient - [UserFeignClient#listByDepartment] ---> GET http://127.0.0.1:19001/api/users?department=tech HTTP/1.1
+11:27:16.226 DEBUG [pool-2-thread-1] c.e.feign.client.UserFeignClient - [UserFeignClient#listByDepartment] <--- HTTP/1.1 200 (7ms)
+11:27:16.245 INFO  [pool-2-thread-1] c.e.f.c.encoder.DemoRequestEncoder - [自定义编码器] 准备编码请求体: type=com.example.feign.api.dto.UserDTO, body=UserDTO{id=null, username='newuser', nickname='新人', email='new@example.com', department='ops'}
+11:27:16.251 INFO  [pool-2-thread-1] c.e.f.c.i.TraceRequestInterceptor - [拦截器] 已注入请求头: method=POST, url=/api/users, X-Trace-Id=c0b5c3849eab4d3dacd670842e47f2e0
+11:27:16.251 DEBUG [pool-2-thread-1] c.e.feign.client.UserFeignClient - [UserFeignClient#createUser] ---> POST http://127.0.0.1:19001/api/users HTTP/1.1
+11:27:16.324 DEBUG [pool-2-thread-1] c.e.feign.client.UserFeignClient - [UserFeignClient#createUser] <--- HTTP/1.1 200 (72ms)
+11:27:16.336 DEBUG [pool-2-thread-1] feign.template.Template - Explicit slash decoding specified, decoding all slashes in uri
+11:27:16.337 DEBUG [pool-2-thread-1] feign.template.Template - Explicit slash decoding specified, decoding all slashes in uri
+11:27:16.338 INFO  [pool-2-thread-1] c.e.f.c.i.TraceRequestInterceptor - [拦截器] 已注入请求头: method=GET, url=/api/users/1002, X-Trace-Id=e249c76de07446c09a8ed713c284a0b5
+11:27:16.338 DEBUG [pool-2-thread-1] c.e.feign.client.UserFeignClient - [UserFeignClient#getUserWithTrace] ---> GET http://127.0.0.1:19001/api/users/1002 HTTP/1.1
+11:27:16.343 DEBUG [pool-2-thread-1] c.e.feign.client.UserFeignClient - [UserFeignClient#getUserWithTrace] <--- HTTP/1.1 200 (4ms)
+11:27:16.355 INFO  [pool-2-thread-1] c.e.f.c.i.TraceRequestInterceptor - [拦截器] 已注入请求头: method=GET, url=/api/stats, X-Trace-Id=287710e4c6274cae8a58a4430d0e7db4
+11:27:16.356 DEBUG [pool-2-thread-1] c.e.feign.client.UserFeignClient - [UserFeignClient#getStats] ---> GET http://127.0.0.1:19001/api/stats HTTP/1.1
+11:27:16.361 DEBUG [pool-2-thread-1] c.e.feign.client.UserFeignClient - [UserFeignClient#getStats] <--- HTTP/1.1 200 (5ms)
+11:27:16.380 INFO  [pool-2-thread-1] c.e.f.c.i.TraceRequestInterceptor - [拦截器] 已注入请求头: method=GET, url=/api/fault/server-error, X-Trace-Id=0a747f22872e4264baf1e4b980d21957
+
+############ 13. 容器中的 Feign 相关 Bean ############
+上下文: feign-client  Bean 总数: 393
+Feign 相关 Bean: 21
+   - circuitBreakerFeignTargeter
+   - com.example.feign.client.FaultClient
+   - com.example.feign.client.UserFeignClient
+   - default.com.example.feign.client.FeignClientApplication.FeignClientSpecification
+   - fault-client.FeignClientSpecification
+   - feign-server.FeignClientSpecification
+   - feignChildContextInitializer
+   - feignClientApplication
+   - feignClientBeanFactoryInitializationCodeGenerator
+   - feignContentGzipEncodingInterceptor
+   - feignContext
+   - feignDemoController
+
+############ 14. 自定义 ErrorDecoder 的日志 ############
+11:27:16.388 ERROR [pool-2-thread-1] c.e.f.c.decoder.DemoErrorDecoder - [ErrorDecoder] 下游返回错误: methodKey=FaultClient#serverError(), status=500, url=http://127.0.0.1:19001/api/fault/server-error, body={"error":"Internal Server Error","counter":1}
+11:27:16.414 ERROR [pool-2-thread-1] c.e.f.c.decoder.DemoErrorDecoder - [ErrorDecoder] 下游返回错误: methodKey=FaultClient#notFound(), status=404, url=http://127.0.0.1:19001/api/fault/not-found, body={"error":"Not Found","counter":2}
+11:27:17.452 ERROR [pool-2-thread-2] c.e.f.c.decoder.DemoErrorDecoder - [ErrorDecoder] 下游返回错误: methodKey=FaultClient#businessError(), status=500, url=http://127.0.0.1:19001/api/fault/business-error, body={"timestamp":"2026-12-08T03:27:17.450+00:00","status":500,"error":"Internal Server Error","path":"/api/fault/business-error"}
+11:27:17.473 ERROR [pool-2-thread-2] c.e.f.c.decoder.DemoErrorDecoder - [ErrorDecoder] 下游返回错误: methodKey=FaultClient#businessError(), status=500, url=http://127.0.0.1:19001/api/fault/business-error, body={"timestamp":"2026-12-08T03:27:17.471+00:00","status":500,"error":"Internal Server Error","path":"/api/fault/business-error"}

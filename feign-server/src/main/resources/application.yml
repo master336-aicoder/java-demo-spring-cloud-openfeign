@@ -1,0 +1,22 @@
+server:
+  # 下游服务端口（两实例用于演示负载均衡）
+  port: 19001
+
+spring:
+  application:
+    name: feign-server
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,env,beans,metrics
+
+logging:
+  level:
+    root: INFO
+    com.example.feign: DEBUG
+    # 打印 Feign 收到的请求，便于验证调用链
+    org.springframework.web: DEBUG
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n"
